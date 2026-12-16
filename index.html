@@ -67,7 +67,6 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 <meta name="theme-color" content="#1D56C4">
-<meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -81,8 +80,8 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     <section class="stage" aria-label="Imagen">
       <div id="wrap" class="wrap">
         <div id="empty" class="empty">
-          <p>Arrastra una imagen aquí o ábrela desde tu dispositivo.</p>
-          <button id="open" class="primary" type="button">Abrir imagen</button>
+          <p>Arrastra aquí una imagen, un GIF animado o un vídeo, o ábrelo desde tu dispositivo.</p>
+          <button id="open" class="primary" type="button">Abrir imagen o vídeo</button>
         </div>
         <canvas id="cv" hidden aria-label="Imagen con selección. Arrastra para dibujar, mover o redimensionar el recorte."></canvas>
       </div>
@@ -91,11 +90,24 @@ input[type=range]{width:100%;accent-color:var(--accent)}
           <button id="vOrig" type="button" aria-pressed="true">Original</button>
           <button id="vRes" type="button" aria-pressed="false" disabled>Resultado</button>
         </div>
-        <span class="row"><span id="info" class="muted"></span><button id="newImg" type="button" hidden>Nueva imagen</button></span>
+        <span class="row"><span id="info" class="muted"></span><button id="newImg" type="button" hidden>Abrir otro archivo</button><button id="newTask" type="button" hidden>Nueva tarea</button></span>
       </div>
     </section>
 
     <aside class="panel">
+      <section id="media" hidden>
+        <h2>Vídeo o GIF</h2>
+        <div class="row" style="flex-wrap:nowrap;margin-bottom:6px">
+          <button id="mPrev" type="button" aria-label="Fotograma anterior">‹</button>
+          <input id="mSeek" type="range" min="0" max="0" value="0" step="1" aria-label="Posición">
+          <button id="mNext" type="button" aria-label="Fotograma siguiente">›</button>
+        </div>
+        <p class="hint" id="mInfo"></p>
+        <p class="hint">El fotograma mostrado es la imagen de trabajo: recórtalo y reinsértalo como siempre.</p>
+        <label class="row" style="margin-bottom:10px;font-size:.875rem"><input id="mCrop" type="checkbox"> Guardar solo el área seleccionada</label>
+        <div class="row" style="margin-bottom:10px"><button id="mFrame" type="button">Descargar fotograma</button></div>
+        <div class="row"><span class="muted">Cada</span><input id="mEvery" type="number" min="0.1" step="0.1" value="1" style="width:76px"><span id="mUnit" class="muted">s</span><button id="mAll" type="button">Descargar ZIP</button></div>
+      </section>
       <section>
         <h2><span class="n">1</span>Recortar</h2>
         <p class="hint">Arrastra sobre la imagen para elegir la zona; mueve la selección o estira sus esquinas. También puedes escribir los valores en píxeles.</p>
@@ -136,7 +148,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
           <button id="save" class="primary" type="button" disabled>Descargar resultado</button>
         </div>
       </section>
-      <section id="pwa">
+      <section id="pwa" hidden>
         <h2>Instalar en Android</h2>
         <p class="hint" id="pwaHint">En Chrome: menú ⋮ y después «Instalar aplicación» (o «Añadir a la pantalla de inicio»). Funciona sin conexión una vez instalada.</p>
         <button id="install" class="primary" type="button" hidden>Instalar app</button>
@@ -147,7 +159,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   </div>
 </main>
 
-<input id="imgIn" type="file" accept="image/*" hidden>
+<input id="imgIn" type="file" accept="image/*,video/*" hidden>
 <input id="clipIn" type="file" accept="image/*" hidden>
 
 <script>
@@ -176,6 +188,133 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     $('#empty').hidden=true;cv.hidden=false;
     msg('');refreshUI();layout();
   }
+
+  /* ---------- vídeo, GIF animado y nueva tarea ---------- */
+  const FPS=30;let media=null,tag='',busy=false,pend=null;
+  const mE={panel:$('#media'),seek:$('#mSeek'),info:$('#mInfo'),every:$('#mEvery'),unit:$('#mUnit'),crop:$('#mCrop')};
+  const fmtT=s=>s.toFixed(2).replace('.',',')+' s';
+  function closeMedia(){if(media&&media.close)media.close();media=null;tag='';mE.panel.hidden=true;}
+  function start(c,name){
+    src=c;base=(name||'archivo').replace(/\.[^.]+$/,'').replace(/[^\w-]+/g,'_').slice(0,40)||'archivo';
+    const w=Math.round(c.width*.5),h=Math.round(c.height*.5);
+    sel={x:Math.round((c.width-w)/2),y:Math.round((c.height-h)/2),w,h};
+    clip=null;view='orig';dirty=true;
+    $('#thumb').hidden=true;$('#fb').hidden=true;$('#empty').hidden=true;cv.hidden=false;
+    msg('');refreshUI();layout();
+  }
+  async function loadFile(f){
+    if(!f)return;closeMedia();
+    if(f.type.startsWith('video/')||/\.(mp4|m4v|webm|mov)$/i.test(f.name||''))return loadVideo(f);
+    const gif=f.type==='image/gif'||/\.gif$/i.test(f.name||'');
+    if(gif&&'ImageDecoder' in window&&await loadGif(f))return;
+    await loadImage(f);
+    if(gif&&src&&!('ImageDecoder' in window))msg('Se muestra solo el primer fotograma del GIF: tu navegador no puede leer los demás.');
+  }
+  async function loadVideo(f){
+    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';
+    const url=URL.createObjectURL(f);v.src=url;
+    try{await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=no;});}
+    catch(e){URL.revokeObjectURL(url);msg('No se pudo leer el vídeo. Prueba con MP4 (H.264), WebM o GIF.');return;}
+    const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
+    const g=c.getContext('2d'),dur=v.duration||0;
+    const seek=t=>new Promise(ok=>{if(Math.abs(v.currentTime-t)<1e-4){ok();return;}v.onseeked=()=>ok();v.currentTime=t;});
+    media={kind:'video',n:Math.max(1,Math.floor(dur*FPS)),i:0,
+      label:i=>fmtT(i/FPS)+' · fotograma '+(i+1)+' de '+media.n,
+      async frame(i){await seek(Math.min(i/FPS,Math.max(0,dur-.001)));g.drawImage(v,0,0);},
+      close(){v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}};
+    await media.frame(0);start(c,f.name);setupMedia();
+  }
+  async function loadGif(f){
+    try{
+      const dec=new ImageDecoder({data:await f.arrayBuffer(),type:'image/gif'});
+      await dec.tracks.ready;
+      const n=dec.tracks.selectedTrack.frameCount;
+      if(n<2){dec.close();return false;}
+      const first=await dec.decode({frameIndex:0});
+      const c=document.createElement('canvas');c.width=first.image.displayWidth;c.height=first.image.displayHeight;first.image.close();
+      const g=c.getContext('2d');
+      media={kind:'gif',n,i:0,label:i=>'Fotograma '+(i+1)+' de '+n,
+        async frame(i){const r=await dec.decode({frameIndex:i});g.clearRect(0,0,c.width,c.height);g.drawImage(r.image,0,0);r.image.close();},
+        close(){dec.close();}};
+      await media.frame(0);start(c,f.name);setupMedia();return true;
+    }catch(e){closeMedia();return false;}
+  }
+  function setTag(i){tag=media.kind==='video'?'_t'+(i/FPS).toFixed(2).replace('.','_')+'s':'_f'+(i+1);mE.info.textContent=media.label(i);}
+  function setupMedia(){
+    mE.panel.hidden=false;mE.seek.max=media.n-1;mE.seek.value=0;
+    mE.unit.textContent=media.kind==='video'?'s':'fotogramas';
+    mE.every.step=media.kind==='video'?'0.1':'1';mE.every.min=mE.every.step;mE.every.value=1;
+    setTag(0);msg('Elige el fotograma con el control deslizante y trabaja sobre él.');
+  }
+  async function goto(i){
+    if(!media)return;pend=clamp(Math.round(i),0,media.n-1);
+    if(busy)return;busy=true;
+    while(pend!==null&&media){
+      const j=pend;pend=null;
+      try{await media.frame(j);}catch(e){msg('No se pudo leer ese fotograma.');}
+      media.i=j;mE.seek.value=j;setTag(j);dirty=true;draw();
+    }
+    busy=false;
+  }
+  mE.seek.addEventListener('input',()=>goto(+mE.seek.value));
+  $('#mPrev').onclick=()=>media&&goto(media.i-1);
+  $('#mNext').onclick=()=>media&&goto(media.i+1);
+  const grabCanvas=()=>{
+    if(!mE.crop.checked)return src;
+    const c=document.createElement('canvas');c.width=sel.w;c.height=sel.h;
+    c.getContext('2d').drawImage(src,sel.x,sel.y,sel.w,sel.h,0,0,sel.w,sel.h);return c;
+  };
+  const toPng=c=>new Promise(ok=>c.toBlob(ok,'image/png'));
+  $('#mFrame').onclick=async()=>{
+    if(!media||busy)return;
+    offer(await toPng(grabCanvas()),base+tag+(mE.crop.checked?'_area':'')+'.png');
+  };
+  $('#mAll').onclick=async()=>{
+    if(!media||busy)return;
+    const ev=Math.max(.01,+mE.every.value||1),step=Math.max(1,Math.round(media.kind==='video'?ev*FPS:ev));
+    const idx=[];for(let i=0;i<media.n&&idx.length<300;i+=step)idx.push(i);
+    const files=[],keep=media.i;busy=true;
+    try{
+      for(let q=0;q<idx.length;q++){
+        msg('Extrayendo '+(q+1)+' de '+idx.length+'…');
+        await media.frame(idx[q]);
+        const b=await toPng(grabCanvas());
+        files.push({name:base+'_'+String(q+1).padStart(3,'0')+'.png',data:new Uint8Array(await b.arrayBuffer())});
+      }
+      await media.frame(keep);
+    }catch(e){busy=false;msg('La extracción se interrumpió.');return;}
+    busy=false;dirty=true;draw();
+    msg(idx.length+' imágenes'+(idx.length>=300?' (límite de 300).':'.'));
+    offer(zip(files),base+'_fotogramas.zip');
+  };
+  /* ZIP sin compresión, sin dependencias */
+  const crcT=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+  const crc32=u=>{let c=-1;for(let i=0;i<u.length;i++)c=crcT[(c^u[i])&255]^(c>>>8);return(c^-1)>>>0;};
+  function zip(files){
+    const enc=new TextEncoder(),parts=[],cd=[];let off=0,cdSize=0;
+    for(const f of files){
+      const nm=enc.encode(f.name),crc=crc32(f.data),sz=f.data.length;
+      const h=new DataView(new ArrayBuffer(30));
+      h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(12,0x21,true);
+      h.setUint32(14,crc,true);h.setUint32(18,sz,true);h.setUint32(22,sz,true);h.setUint16(26,nm.length,true);
+      parts.push(h.buffer,nm,f.data);
+      const c=new DataView(new ArrayBuffer(46));
+      c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint16(14,0x21,true);
+      c.setUint32(16,crc,true);c.setUint32(20,sz,true);c.setUint32(24,sz,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+      cd.push(c.buffer,nm);cdSize+=46+nm.length;off+=30+nm.length+sz;
+    }
+    const e=new DataView(new ArrayBuffer(22));
+    e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cdSize,true);e.setUint32(16,off,true);
+    return new Blob([...parts,...cd,e.buffer],{type:'application/zip'});
+  }
+  function resetAll(){
+    closeMedia();src=null;sel=null;clip=null;composed=null;view='orig';dirty=true;base='imagen';
+    cv.hidden=true;$('#empty').hidden=false;$('#thumb').hidden=true;$('#fb').hidden=true;
+    for(const key in F)F[key].value='';
+    $('#info').textContent='';$('#feather').value=0;$('#fv').textContent='0';$('#fit').value='stretch';
+    msg('');refreshUI();
+  }
+  $('#newTask').onclick=resetAll;
 
   /* ---------- dibujo ---------- */
   function layout(){
@@ -303,18 +442,20 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       try{await dl.save({filename:name,data:blob});msg('Archivo listo: '+name);return;}
       catch(e){if(e&&e.code==='declined'){msg('Descarga cancelada.');return;}}
     }
-    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);msg('Archivo listo: '+name);
+    if(isPwa){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);msg('Archivo listo: '+name);return;}
+    if(blob.type.startsWith('image/')){$('#fbImg').src=URL.createObjectURL(blob);$('#fb').hidden=false;}
+    else msg('Esta vista no puede guardar ese archivo. Ábrela en un navegador o usa la versión instalable.');
   }
   $('#exp').onclick=()=>{
     if(!src||!sel)return;
     const c=document.createElement('canvas');c.width=sel.w;c.height=sel.h;
     c.getContext('2d').drawImage(src,sel.x,sel.y,sel.w,sel.h,0,0,sel.w,sel.h);
-    c.toBlob(b=>offer(b,base+'_recorte_x'+sel.x+'_y'+sel.y+'_w'+sel.w+'_h'+sel.h+'.png'),'image/png');
+    c.toBlob(b=>offer(b,base+tag+'_recorte_x'+sel.x+'_y'+sel.y+'_w'+sel.w+'_h'+sel.h+'.png'),'image/png');
   };
   $('#save').onclick=()=>{
     if(!src||!clip)return;
     const jpg=$('#fmt').value==='jpg';
-    getComposed().toBlob(b=>offer(b,base+'_editada.'+(jpg?'jpg':'png')),jpg?'image/jpeg':'image/png',.95);
+    getComposed().toBlob(b=>offer(b,base+tag+'_editada.'+(jpg?'jpg':'png')),jpg?'image/jpeg':'image/png',.95);
   };
 
   /* ---------- clip procesado ---------- */
@@ -350,14 +491,14 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   $('#open').onclick=()=>$('#imgIn').click();
   $('#newImg').onclick=()=>$('#imgIn').click();
   $('#openClip').onclick=()=>$('#clipIn').click();
-  $('#imgIn').addEventListener('change',e=>{loadImage(e.target.files[0]);e.target.value='';});
+  $('#imgIn').addEventListener('change',e=>{loadFile(e.target.files[0]);e.target.value='';});
 
   wrap.addEventListener('dragover',e=>{e.preventDefault();wrap.classList.add('over');});
   wrap.addEventListener('dragleave',()=>wrap.classList.remove('over'));
   wrap.addEventListener('drop',e=>{
     e.preventDefault();wrap.classList.remove('over');
     const f=e.dataTransfer&&e.dataTransfer.files[0];
-    if(f&&f.type.startsWith('image/'))loadImage(f);else msg('Suelta un archivo de imagen.');
+    if(f)loadFile(f);else msg('Suelta un archivo de imagen, GIF o vídeo.');
   });
 
   function refreshUI(){
@@ -366,6 +507,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     $('#exp').disabled=!has;
     $('#openClip').disabled=!has;
     $('#newImg').hidden=!has;
+    $('#newTask').hidden=!has;
     $('#vRes').disabled=!clip;
     $('#save').disabled=!clip;
     $('#vOrig').setAttribute('aria-pressed',view==='orig');
@@ -374,24 +516,14 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     if(has)syncInputs();
   }
   new ResizeObserver(()=>layout()).observe(wrap);
+  const isPwa=!!document.querySelector('link[rel=manifest]');
+  const ib=$('#install'),ih=$('#pwaHint');let pe=null;
+  if(isPwa&&!(matchMedia('(display-mode: standalone)').matches||navigator.standalone))$('#pwa').hidden=false;
+  addEventListener('beforeinstallprompt',e=>{e.preventDefault();pe=e;ib.hidden=false;ih.textContent='Instálala para abrirla como una app más y usarla sin conexión.';});
+  ib.onclick=async()=>{if(!pe)return;pe.prompt();try{await pe.userChoice;}catch(e){}pe=null;ib.hidden=true;};
+  addEventListener('appinstalled',()=>{ih.textContent='App instalada. Ábrela desde tu pantalla de inicio.';ib.hidden=true;});
+  if(isPwa&&'serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
   refreshUI();
-})();
-</script>
-<script>
-(function(){
-  const sec=document.getElementById('pwa'),btn=document.getElementById('install'),hint=document.getElementById('pwaHint');
-  let ev=null;
-  if(matchMedia('(display-mode: standalone)').matches||navigator.standalone)sec.hidden=true;
-  addEventListener('beforeinstallprompt',e=>{e.preventDefault();ev=e;btn.hidden=false;hint.textContent='Instálala para abrirla como una app más y usarla sin conexión.';});
-  btn.addEventListener('click',async()=>{
-    if(!ev)return;ev.prompt();
-    try{await ev.userChoice;}catch(e){}
-    ev=null;btn.hidden=true;
-  });
-  addEventListener('appinstalled',()=>{hint.textContent='App instalada. Ábrela desde tu pantalla de inicio.';btn.hidden=true;});
-  if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){
-    addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
-  }
 })();
 </script>
 </body>
