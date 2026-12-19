@@ -81,7 +81,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
       <div id="wrap" class="wrap">
         <div id="empty" class="empty">
           <p>Arrastra aquí una imagen, un GIF animado o un vídeo, o ábrelo desde tu dispositivo.</p>
-          <button id="open" class="primary" type="button">Abrir imagen o vídeo</button>
+          <button id="open" class="primary" type="button">Abrir desde la galería</button> <button id="openAny" type="button">Buscar en archivos</button>
         </div>
         <canvas id="cv" hidden aria-label="Imagen con selección. Arrastra para dibujar, mover o redimensionar el recorte."></canvas>
       </div>
@@ -90,7 +90,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
           <button id="vOrig" type="button" aria-pressed="true">Original</button>
           <button id="vRes" type="button" aria-pressed="false" disabled>Resultado</button>
         </div>
-        <span class="row"><span id="info" class="muted"></span><button id="newImg" type="button" hidden>Abrir otro archivo</button><button id="newTask" type="button" hidden>Nueva tarea</button></span>
+        <span class="row"><span id="info" class="muted"></span><button id="newImg" type="button" hidden>Abrir otro archivo</button><button id="newAny" type="button" hidden>Desde archivos</button><button id="newTask" type="button" hidden>Nueva tarea</button></span>
       </div>
     </section>
 
@@ -160,6 +160,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 </main>
 
 <input id="imgIn" type="file" accept="image/*,video/*" hidden>
+<input id="anyIn" type="file" hidden>
 <input id="clipIn" type="file" accept="image/*" hidden>
 
 <script>
@@ -489,6 +490,9 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   $('#vOrig').onclick=()=>{view='orig';refreshUI();draw();};
   $('#vRes').onclick=()=>{if(clip){view='res';refreshUI();draw();}};
   $('#open').onclick=()=>$('#imgIn').click();
+  $('#openAny').onclick=()=>$('#anyIn').click();
+  $('#newAny').onclick=()=>$('#anyIn').click();
+  $('#anyIn').addEventListener('change',e=>{loadFile(e.target.files[0]);e.target.value='';});
   $('#newImg').onclick=()=>$('#imgIn').click();
   $('#openClip').onclick=()=>$('#clipIn').click();
   $('#imgIn').addEventListener('change',e=>{loadFile(e.target.files[0]);e.target.value='';});
@@ -508,6 +512,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     $('#openClip').disabled=!has;
     $('#newImg').hidden=!has;
     $('#newTask').hidden=!has;
+    $('#newAny').hidden=!has;
     $('#vRes').disabled=!clip;
     $('#save').disabled=!clip;
     $('#vOrig').setAttribute('aria-pressed',view==='orig');

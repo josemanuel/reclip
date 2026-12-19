@@ -1,5 +1,5 @@
 // Cambia el número de versión al actualizar la app para renovar la caché.
-const CACHE = "recorte-v2";
+const CACHE = "recorte-v3";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png"];
 
 self.addEventListener("install", e => {
